@@ -57,17 +57,25 @@ def python_exe() -> Path:
 
 
 def detect_nvidia() -> bool:
-    try:
-        result = subprocess.run(
-            ["nvidia-smi", "-L"],
-            capture_output=True,
-            text=True,
-            timeout=8,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        return result.returncode == 0 and bool(result.stdout.strip())
-    except (OSError, subprocess.SubprocessError):
-        return False
+    candidates = [
+        shutil.which("nvidia-smi"),
+        r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+        r"C:\Windows\System32\nvidia-smi.exe",
+    ]
+    for executable in (item for item in candidates if item):
+        try:
+            result = subprocess.run(
+                [executable, "-L"],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                return True
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return False
 
 
 def _download(url: str, destination: Path, progress=None) -> None:
@@ -176,8 +184,6 @@ def start(mode: str) -> subprocess.Popen:
     args = [str(python_exe()), str(comfy_dir() / "main.py")]
     if mode == "cpu":
         args.append("--cpu")
-    elif detect_nvidia():
-        args.extend(["--cuda-device", "0"])
     return subprocess.Popen(
         args,
         cwd=str(comfy_dir()),
