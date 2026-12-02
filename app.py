@@ -73,7 +73,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(modes)
 
         actions = QHBoxLayout()
-        self.install_button = QPushButton("安装 / 更新环境")
+        self.install_button = QPushButton("安装运行环境")
         self.start_button = QPushButton("启动")
         self.stop_button = QPushButton("停止")
         actions.addWidget(self.install_button)
