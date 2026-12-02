@@ -9,6 +9,7 @@ import webbrowser
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
     QPushButton, QRadioButton, QVBoxLayout, QWidget,
@@ -19,6 +20,12 @@ import comfy_manager as manager
 APP_VERSION = "0.1.0"
 RELEASES_API = "https://api.github.com/repos/Agent-QingJiu/ComfyUI-Windows/releases/latest"
 COMFY_URL = "http://127.0.0.1:8188"
+
+
+def resource_path(relative_path: str) -> Path:
+    """Resolve bundled resources in development and PyInstaller builds."""
+    bundle_root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return bundle_root / relative_path
 
 
 def version_tuple(value: str) -> tuple[int, ...]:
@@ -50,6 +57,9 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("ComfyUI")
+        icon_path = resource_path("comfyui.ico")
+        if icon_path.is_file():
+            self.setWindowIcon(QIcon(str(icon_path)))
         self.resize(520, 300)
         self.process = None
         self.worker_thread = None
@@ -168,6 +178,11 @@ class MainWindow(QMainWindow):
     def stop(self):
         if self.process and self.process.poll() is None:
             self.process.terminate()
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
             self.process = None
         self.status.setText("状态：已停止")
 
@@ -230,6 +245,7 @@ class MainWindow(QMainWindow):
             subprocess.Popen(
                 [str(target), "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"],
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                close_fds=True,
             )
             QApplication.quit()
         except Exception:
@@ -239,6 +255,9 @@ class MainWindow(QMainWindow):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    app_icon = resource_path("comfyui.ico")
+    if app_icon.is_file():
+        app.setWindowIcon(QIcon(str(app_icon)))
     window = MainWindow()
     window.show()
     sys.exit(app.exec())
