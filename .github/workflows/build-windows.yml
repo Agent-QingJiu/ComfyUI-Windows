@@ -28,7 +28,7 @@ jobs:
       - name: Download official ComfyUI icon
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Comfy-Org/ComfyUI/master/web/favicon.ico" -OutFile "comfyui.ico"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Comfy-Org/ComfyUI_frontend/main/public/assets/favicon.ico" -OutFile "comfyui.ico"
 
       - name: Build application
         run: pyinstaller --noconfirm --clean --windowed --onefile --name ComfyUI --icon comfyui.ico app.py
