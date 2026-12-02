@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
+import subprocess
 import sys
 import urllib.request
 import webbrowser
@@ -11,14 +11,22 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QThread, Signal
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
-    QPushButton, QRadioButton, QVBoxLayout, QWidget, QProgressDialog,
+    QPushButton, QRadioButton, QVBoxLayout, QWidget,
 )
 
 import comfy_manager as manager
 
 APP_VERSION = "0.1.0"
 RELEASES_API = "https://api.github.com/repos/Agent-QingJiu/ComfyUI-Windows/releases/latest"
-RELEASES_PAGE = "https://github.com/Agent-QingJiu/ComfyUI-Windows/releases/latest"
+COMFY_URL = "http://127.0.0.1:8188"
+
+
+def version_tuple(value: str) -> tuple[int, ...]:
+    parts = []
+    for item in value.lstrip("v").split("."):
+        digits = "".join(ch for ch in item if ch.isdigit())
+        parts.append(int(digits or 0))
+    return tuple(parts)
 
 
 class InstallWorker(QObject):
@@ -90,7 +98,7 @@ class MainWindow(QMainWindow):
         self.install_button.clicked.connect(self.install)
         self.start_button.clicked.connect(self.start)
         self.stop_button.clicked.connect(self.stop)
-        self.open_button.clicked.connect(lambda: webbrowser.open("http://127.0.0.1:8188"))
+        self.open_button.clicked.connect(lambda: webbrowser.open(COMFY_URL))
         self.link_button.clicked.connect(self.model_link)
 
         self.load_plugins()
@@ -106,6 +114,7 @@ class MainWindow(QMainWindow):
     def install(self):
         mode = self.selected_mode()
         self.install_button.setEnabled(False)
+        self.start_button.setEnabled(False)
         self.worker_thread = QThread(self)
         self.worker = InstallWorker(mode)
         self.worker.moveToThread(self.worker_thread)
@@ -122,25 +131,37 @@ class MainWindow(QMainWindow):
 
     def install_done(self):
         self.install_button.setEnabled(True)
+        self.start_button.setEnabled(True)
         self.status.setText("状态：安装完成")
         QMessageBox.information(self, "ComfyUI", "安装完成")
 
     def install_failed(self, message: str):
         self.install_button.setEnabled(True)
+        self.start_button.setEnabled(True)
         self.status.setText("状态：安装失败")
         QMessageBox.critical(self, "安装失败", message)
 
     def start(self):
         try:
             mode = self.selected_mode()
-            if not manager.comfy_dir().exists():
+            if not manager.comfy_dir().exists() or not manager.python_exe().exists():
                 answer = QMessageBox.question(self, "ComfyUI", "尚未安装，是否立即安装？")
+                if answer == QMessageBox.StandardButton.Yes:
+                    self.install()
+                return
+            config = manager.load_config()
+            expected_backend = "gpu" if mode == "gpu" and manager.detect_nvidia() else "cpu"
+            if config.get("runtime_mode") != expected_backend:
+                answer = QMessageBox.question(
+                    self, "ComfyUI",
+                    "当前运行环境与所选启动模式不一致，需要安装对应的运行组件。现在安装吗？",
+                )
                 if answer == QMessageBox.StandardButton.Yes:
                     self.install()
                 return
             self.process = manager.start(mode)
             self.status.setText("状态：运行中（" + ("CPU" if mode == "cpu" else "GPU") + "）")
-            webbrowser.open("http://127.0.0.1:8188")
+            webbrowser.open(COMFY_URL)
         except Exception as exc:
             QMessageBox.critical(self, "启动失败", str(exc))
 
@@ -188,15 +209,32 @@ class MainWindow(QMainWindow):
     def check_update(self):
         try:
             request = urllib.request.Request(RELEASES_API, headers={"User-Agent": "ComfyUI-Windows"})
-            with urllib.request.urlopen(request, timeout=4) as response:
+            with urllib.request.urlopen(request, timeout=8) as response:
                 release = json.loads(response.read().decode("utf-8"))
-            latest = release.get("tag_name", "").lstrip("v")
-            if latest and latest != APP_VERSION:
-                self.update_label.setText(f"发现新版本：{latest}")
-                self.update_label.setOpenExternalLinks(False)
-                self.update_label.mousePressEvent = lambda event: webbrowser.open(RELEASES_PAGE)
+            latest = release.get("tag_name", "")
+            if not latest or version_tuple(latest) <= version_tuple(APP_VERSION):
+                return
+            assets = release.get("assets", [])
+            installer = next((a for a in assets if a.get("name") == "ComfyUI-Setup.exe"), None)
+            if not installer:
+                return
+            answer = QMessageBox.question(
+                self, "ComfyUI 更新",
+                f"发现新版本 {latest}，是否下载并安装更新？",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            self.status.setText("状态：正在下载更新…")
+            target = manager.app_root() / "Updates" / "ComfyUI-Setup.exe"
+            manager._download(installer["browser_download_url"], target)
+            subprocess.Popen(
+                [str(target), "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            QApplication.quit()
         except Exception:
-            pass
+            # No published release yet, or update service is temporarily unavailable.
+            return
 
 
 if __name__ == "__main__":
