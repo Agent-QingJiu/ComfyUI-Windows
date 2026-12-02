@@ -31,9 +31,12 @@ jobs:
         shell: pwsh
         run: |
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Comfy-Org/ComfyUI_frontend/main/public/assets/favicon.ico" -OutFile "comfyui.ico"
+          if (-not (Test-Path "comfyui.ico") -or (Get-Item "comfyui.ico").Length -eq 0) {
+            throw "Official ComfyUI icon download failed."
+          }
 
       - name: Build application
-        run: pyinstaller --noconfirm --clean --windowed --onefile --name ComfyUI --icon comfyui.ico app.py
+        run: pyinstaller --noconfirm --clean --windowed --onefile --name ComfyUI --icon comfyui.ico --add-data "comfyui.ico;." app.py
 
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
