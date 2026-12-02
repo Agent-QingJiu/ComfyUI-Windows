@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -9,7 +8,6 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-OFFICIAL_REPO = "https://github.com/Comfy-Org/ComfyUI"
 PYTHON_VERSION = "3.11.9"
 PYTHON_EMBED_URL = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/python-{PYTHON_VERSION}-embed-amd64.zip"
 GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
@@ -155,14 +153,20 @@ def install(mode: str, progress=None) -> None:
         candidates[0].rename(comfy_dir())
 
     report("正在安装 PyTorch…")
-    index = TORCH_CUDA if mode == "gpu" and detect_nvidia() else TORCH_CPU
+    has_nvidia = detect_nvidia()
+    use_gpu = mode == "gpu" and has_nvidia
+    index = TORCH_CUDA if use_gpu else TORCH_CPU
     _run([str(python_exe()), "-m", "pip", "install", "--upgrade", "pip"])
     _run([
         str(python_exe()), "-m", "pip", "install",
-        "torch", "torchvision", "torchaudio", "--index-url", index,
+        "--upgrade", "torch", "torchvision", "torchaudio", "--index-url", index,
     ])
     report("正在安装 ComfyUI 依赖…")
     _run([str(python_exe()), "-m", "pip", "install", "-r", str(comfy_dir() / "requirements.txt")])
+    config = load_config()
+    config["runtime_mode"] = "gpu" if use_gpu else "cpu"
+    config["last_mode"] = mode
+    save_config(config)
     report("安装完成")
 
 
@@ -191,7 +195,6 @@ def create_model_link(source: str, target: str) -> None:
     if dst.exists() or dst.is_symlink():
         raise RuntimeError("目标目录已存在")
     dst.parent.mkdir(parents=True, exist_ok=True)
-    # Directory junction: works on supported Windows versions without requiring Developer Mode.
     result = subprocess.run(
         ["cmd.exe", "/d", "/c", "mklink", "/J", str(dst), str(src)],
         capture_output=True,
