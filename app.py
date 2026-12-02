@@ -1,0 +1,206 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import sys
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QThread, Signal
+from PySide6.QtWidgets import (
+    QApplication, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+    QPushButton, QRadioButton, QVBoxLayout, QWidget, QProgressDialog,
+)
+
+import comfy_manager as manager
+
+APP_VERSION = "0.1.0"
+RELEASES_API = "https://api.github.com/repos/Agent-QingJiu/ComfyUI-Windows/releases/latest"
+RELEASES_PAGE = "https://github.com/Agent-QingJiu/ComfyUI-Windows/releases/latest"
+
+
+class InstallWorker(QObject):
+    progress = Signal(str)
+    finished = Signal()
+    failed = Signal(str)
+
+    def __init__(self, mode: str):
+        super().__init__()
+        self.mode = mode
+
+    def run(self):
+        try:
+            manager.install(self.mode, self.progress.emit)
+            self.finished.emit()
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("ComfyUI")
+        self.resize(520, 300)
+        self.process = None
+        self.worker_thread = None
+        self.worker = None
+
+        config = manager.load_config()
+        layout = QVBoxLayout()
+        title = QLabel("ComfyUI")
+        title.setStyleSheet("font-size: 26px; font-weight: 600;")
+        layout.addWidget(title)
+
+        self.status = QLabel("状态：未启动")
+        layout.addWidget(self.status)
+
+        modes = QHBoxLayout()
+        self.cpu = QRadioButton("基础模式（CPU）")
+        self.gpu = QRadioButton("高级模式（GPU）")
+        (self.cpu if config.get("last_mode") == "cpu" else self.gpu).setChecked(True)
+        modes.addWidget(self.cpu)
+        modes.addWidget(self.gpu)
+        layout.addLayout(modes)
+
+        actions = QHBoxLayout()
+        self.install_button = QPushButton("安装 / 更新环境")
+        self.start_button = QPushButton("启动")
+        self.stop_button = QPushButton("停止")
+        actions.addWidget(self.install_button)
+        actions.addWidget(self.start_button)
+        actions.addWidget(self.stop_button)
+        layout.addLayout(actions)
+
+        links = QHBoxLayout()
+        self.open_button = QPushButton("打开 ComfyUI")
+        self.link_button = QPushButton("模型软连接")
+        links.addWidget(self.open_button)
+        links.addWidget(self.link_button)
+        layout.addLayout(links)
+
+        self.update_label = QLabel("软件版本：" + APP_VERSION)
+        layout.addWidget(self.update_label)
+
+        container = QWidget()
+        container.setLayout(layout)
+        self.setCentralWidget(container)
+
+        self.install_button.clicked.connect(self.install)
+        self.start_button.clicked.connect(self.start)
+        self.stop_button.clicked.connect(self.stop)
+        self.open_button.clicked.connect(lambda: webbrowser.open("http://127.0.0.1:8188"))
+        self.link_button.clicked.connect(self.model_link)
+
+        self.load_plugins()
+        self.check_update()
+
+    def selected_mode(self) -> str:
+        mode = "cpu" if self.cpu.isChecked() else "gpu"
+        config = manager.load_config()
+        config["last_mode"] = mode
+        manager.save_config(config)
+        return mode
+
+    def install(self):
+        mode = self.selected_mode()
+        self.install_button.setEnabled(False)
+        self.worker_thread = QThread(self)
+        self.worker = InstallWorker(mode)
+        self.worker.moveToThread(self.worker_thread)
+        self.worker_thread.started.connect(self.worker.run)
+        self.worker.progress.connect(self.on_progress)
+        self.worker.finished.connect(self.install_done)
+        self.worker.failed.connect(self.install_failed)
+        self.worker.finished.connect(self.worker_thread.quit)
+        self.worker.failed.connect(self.worker_thread.quit)
+        self.worker_thread.start()
+
+    def on_progress(self, message: str):
+        self.status.setText("状态：" + message)
+
+    def install_done(self):
+        self.install_button.setEnabled(True)
+        self.status.setText("状态：安装完成")
+        QMessageBox.information(self, "ComfyUI", "安装完成")
+
+    def install_failed(self, message: str):
+        self.install_button.setEnabled(True)
+        self.status.setText("状态：安装失败")
+        QMessageBox.critical(self, "安装失败", message)
+
+    def start(self):
+        try:
+            mode = self.selected_mode()
+            if not manager.comfy_dir().exists():
+                answer = QMessageBox.question(self, "ComfyUI", "尚未安装，是否立即安装？")
+                if answer == QMessageBox.StandardButton.Yes:
+                    self.install()
+                return
+            self.process = manager.start(mode)
+            self.status.setText("状态：运行中（" + ("CPU" if mode == "cpu" else "GPU") + "）")
+            webbrowser.open("http://127.0.0.1:8188")
+        except Exception as exc:
+            QMessageBox.critical(self, "启动失败", str(exc))
+
+    def stop(self):
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
+            self.process = None
+        self.status.setText("状态：已停止")
+
+    def model_link(self):
+        source = QFileDialog.getExistingDirectory(self, "选择模型实际存放目录")
+        if not source:
+            return
+        target = QFileDialog.getExistingDirectory(self, "选择 ComfyUI 模型分类目录")
+        if not target:
+            return
+        link_name, ok = self._ask_link_name()
+        if not ok or not link_name:
+            return
+        try:
+            manager.create_model_link(source, str(Path(target) / link_name))
+            QMessageBox.information(self, "ComfyUI", "模型软连接已创建")
+        except Exception as exc:
+            QMessageBox.critical(self, "创建失败", str(exc))
+
+    def _ask_link_name(self):
+        from PySide6.QtWidgets import QInputDialog
+        return QInputDialog.getText(self, "模型软连接", "链接目录名称：")
+
+    def load_plugins(self):
+        plugin_dir = manager.app_root() / "Plugins"
+        plugin_dir.mkdir(exist_ok=True)
+        for file in plugin_dir.glob("*.py"):
+            try:
+                spec = importlib.util.spec_from_file_location("comfy_plugin_" + file.stem, file)
+                if spec and spec.loader:
+                    module = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(module)
+                    register = getattr(module, "register", None)
+                    if callable(register):
+                        register(self)
+            except Exception:
+                continue
+
+    def check_update(self):
+        try:
+            request = urllib.request.Request(RELEASES_API, headers={"User-Agent": "ComfyUI-Windows"})
+            with urllib.request.urlopen(request, timeout=4) as response:
+                release = json.loads(response.read().decode("utf-8"))
+            latest = release.get("tag_name", "").lstrip("v")
+            if latest and latest != APP_VERSION:
+                self.update_label.setText(f"发现新版本：{latest}")
+                self.update_label.setOpenExternalLinks(False)
+                self.update_label.mousePressEvent = lambda event: webbrowser.open(RELEASES_PAGE)
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    window = MainWindow()
+    window.show()
+    sys.exit(app.exec())
