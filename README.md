@@ -16,7 +16,7 @@
 
 从 GitHub Actions 的构建产物或 Releases 下载 `ComfyUI-Setup.exe`，运行安装程序并选择安装目录。
 
-首次启动后，选择 CPU 或 GPU 模式，点击“安装 / 更新环境”。程序会在安装目录内准备独立 Python 运行环境并下载官方 ComfyUI。
+首次启动后，选择 CPU 或 GPU 模式，点击“安装运行环境”。程序会在安装目录内准备独立 Python 运行环境并下载官方 ComfyUI。
 
 ## 官方项目
 
