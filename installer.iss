@@ -23,12 +23,12 @@ WizardStyle=modern
 Source: "dist\ComfyUI.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Dirs]
-Name: "{app}\ComfyUI"
-Name: "{app}\Runtime"
-Name: "{app}\Plugins"
-Name: "{app}\Models"
-Name: "{app}\Data"
-Name: "{app}\Updates"
+Name: "{app}\ComfyUI"; Permissions: users-modify
+Name: "{app}\Runtime"; Permissions: users-modify
+Name: "{app}\Plugins"; Permissions: users-modify
+Name: "{app}\Models"; Permissions: users-modify
+Name: "{app}\Data"; Permissions: users-modify
+Name: "{app}\Updates"; Permissions: users-modify
 
 [Icons]
 Name: "{autoprograms}\ComfyUI"; Filename: "{app}\{#AppExeName}"
